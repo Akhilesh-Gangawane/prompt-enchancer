@@ -2,116 +2,105 @@ import streamlit as st
 from prompt_enhancer import PromptEnhancer
 
 def main():
-    st.set_page_config(page_title="Guided Visual Prompt Builder", layout="wide")
+    st.set_page_config(page_title="Guided Prompt & Post Builder", layout="centered")
 
-    st.title("Guided Visual Prompt Builder (GVPB)")
-    st.caption("Pre-generation intelligence layer for ComfyUI inside AutoLaunch")
+    st.title("Guided Prompt & Post Builder")
+    st.caption("Powered by local Llama 3.2 via Ollama")
 
     if "enhancer" not in st.session_state:
         st.session_state.enhancer = PromptEnhancer()
         st.session_state.step = 1
-        st.session_state.scene_spec = {}
-        st.session_state.missing_attributes = []
+        st.session_state.initial_prompt = ""
         st.session_state.questions = []
         st.session_state.answers = {}
+        st.session_state.active_question_index = 0
+        st.session_state.final_output = None
 
-    # ========== STEP 1: Feature Brief Input ==========
+    # ========== STEP 1: Initial Prompt ==========
     if st.session_state.step == 1:
-        st.header("Step 1: Feature Brief")
-        st.write("Input the feature details to generate the initial visual intent.")
+        st.header("Step 1: Your Idea")
+        st.write("What kind of post or image do you want to create? Be as vague or specific as you like.")
         
-        feature = st.text_input("Feature Name", "Community Dashboard 2.0")
-        benefit = st.text_input("Core Benefit", "Real-time analytics and user insights")
-        audience = st.text_input("Target Audience", "Community managers")
+        user_idea = st.text_area("Initial Idea", placeholder="e.g. A post about my new productivity app...")
+        color_palette = st.text_input("Preferred Color Palette", placeholder="e.g. Cyberpunk neon, warm pastels, corporate blue & white...")
         
-        col1, col2 = st.columns(2)
-        with col1:
-            brand_primary = st.text_input("Primary Brand Color (Hex or Name)", "#3730A3")
-        with col2:
-            brand_secondary = st.text_input("Secondary Brand Color (Hex or Name)", "#0F9E6E")
-        
-        if st.button("Generate Visual Intent", type="primary"):
-            brief = {
-                "feature": feature,
-                "benefit": benefit,
-                "audience": audience,
-            }
-            
-            # 1. Visual Intent Generation
-            intent = st.session_state.enhancer.generate_visual_intent(brief)
-            intent["branding"] = {
-                "primary": brand_primary,
-                "secondary": brand_secondary
-            }
-            
-            st.session_state.scene_spec = intent
-            
-            # 2. Missing Attribute Detection
-            missing = st.session_state.enhancer.detect_missing_attributes(intent)
-            st.session_state.missing_attributes = missing
-            
-            # 3. Generating Questions (only for what isn't auto-filled immediately or where ambiguity is high)
-            all_questions = st.session_state.enhancer.determine_questions(missing)
-            
-            # Ask all missing questions to give user full control
-            st.session_state.questions = all_questions
-            
-            if len(all_questions) > 0:
-                st.session_state.step = 2
-            else:
-                st.session_state.step = 3
+        if st.button("Analyze Idea", type="primary"):
+            if not user_idea.strip():
+                st.warning("Please enter an idea first.")
+                return
                 
-            st.rerun()
+            with st.spinner("Llama 3.2 is analyzing your idea..."):
+                combined_idea = f"Idea: {user_idea.strip()}"
+                if color_palette.strip():
+                    combined_idea += f"\nPreferred Color Palette: {color_palette.strip()}"
+                    
+                st.session_state.initial_prompt = combined_idea
+                questions = st.session_state.enhancer.analyze_prompt(combined_idea)
+                
+                if questions:
+                    st.session_state.questions = questions
+                    st.session_state.step = 2
+                    st.rerun()
+                else:
+                    # Skip to end if no questions generated (unlikely but possible)
+                    st.session_state.step = 3
+                    st.rerun()
 
-    # ========== STEP 2: Question Loop ==========
+    # ========== STEP 2: One-by-One Question Loop ==========
     elif st.session_state.step == 2:
-        st.header("Step 2: Clarify Visual Intent")
-        st.info("We need a few more details to perfect your ComfyUI prompt.")
+        st.header("Step 2: Clarifying Details")
+        st.progress((st.session_state.active_question_index) / len(st.session_state.questions))
         
-        with st.form("questions_form"):
-            for attr, question in st.session_state.questions:
-                st.session_state.answers[attr] = st.text_input(question)
+        idx = st.session_state.active_question_index
+        current_question = st.session_state.questions[idx]
+        
+        st.subheader(f"Question {idx + 1} of {len(st.session_state.questions)}")
+        st.write(current_question)
+        
+        with st.form(key=f"q_form_{idx}"):
+            user_answer = st.text_input("Your Response")
+            
+            col1, col2 = st.columns([1, 4])
+            with col1:
+                submitted = st.form_submit_button("Next")
+            with col2:
+                skipped = st.form_submit_button("Skip")
                 
-            submitted = st.form_submit_button("Continue to Compilation")
-            if submitted:
-                st.session_state.step = 3
+            if submitted or skipped:
+                st.session_state.answers[current_question] = user_answer.strip() if submitted and user_answer.strip() else "Not specified."
+                st.session_state.active_question_index += 1
+                
+                # Check if we reached the last question
+                if st.session_state.active_question_index >= len(st.session_state.questions):
+                    st.session_state.step = 3
                 st.rerun()
 
-    # ========== STEP 3: Scene Specification & Prompt Compiler ==========
+    # ========== STEP 3: Final Output ==========
     elif st.session_state.step == 3:
-        st.header("Step 3: Compiled Output for ComfyUI")
+        st.header("Step 3: Final Results")
         
-        # 4. Auto-Fill & Scene Specification Update
-        spec = st.session_state.enhancer.auto_fill(
-            st.session_state.scene_spec, 
-            st.session_state.missing_attributes, 
-            st.session_state.answers
-        )
-        
-        col1, col2 = st.columns([1, 1])
-        with col1:
-            st.subheader("Scene Specification (JSON format)")
-            st.json(spec)
+        if st.session_state.final_output is None:
+            with st.spinner("Llama 3.2 is crafting your post and image prompt..."):
+                st.session_state.final_output = st.session_state.enhancer.generate_final_output(
+                    st.session_state.initial_prompt, 
+                    st.session_state.answers
+                )
+                st.rerun()
+        else:
+            final = st.session_state.final_output
             
-        with col2:
-            st.subheader("Final ComfyUI Prompts")
+            st.subheader("Social Media Post")
+            st.info(final.get("social_post", ""))
             
-            # 5. Prompt Compiler
-            pos_prompt, neg_prompt = st.session_state.enhancer.compile_prompt(spec)
+            st.subheader("ComfyUI Image Prompt")
+            st.text_area("Positive Prompt", final.get("positive_prompt", ""), height=150)
+            st.text_area("Negative Prompt", final.get("negative_prompt", ""), height=80)
             
-            st.text_area("Positive Prompt", pos_prompt, height=150)
-            st.text_area("Negative Prompt", neg_prompt, height=100)
-            
-            st.markdown("### Integration Code Snippet")
-            st.code(f"""// Example AutoLaunch Integration:
-const prompt = "{pos_prompt}";
-workflow['prompt_node']['inputs']['text'] = prompt;
-            """, language="javascript")
-        
-        if st.button("Start Over"):
-            for key in list(st.session_state.keys()):
-                del st.session_state[key]
-            st.rerun()
+            st.markdown("---")
+            if st.button("Start Over"):
+                for key in list(st.session_state.keys()):
+                    del st.session_state[key]
+                st.rerun()
 
 if __name__ == "__main__":
     main()

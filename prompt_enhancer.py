@@ -1,175 +1,114 @@
 import json
+import requests
 
 class PromptEnhancer:
     def __init__(self):
-        self.required_attributes = [
-            "style",
-            "lighting",
-            "composition",
-            "camera",
-            "color_palette"
-        ]
-        self.auto_fill_rules = {}  # No auto-fill, everything must be asked or remain blank
+        self.ollama_url = "http://localhost:11434/api/generate"
+        self.model = "llama3.2:latest"
+        self.business_context = (
+            "TARGET BRAND: Commudle\n"
+            "COMMUNITY: Global developer community platform for techies and businesses.\n"
+            "BRAND VALUES: Collaboration, Knowledge sharing, Inclusivity, Community-led growth.\n"
+            "VISUAL AESTHETICS: Modern, clean, tech-centric, inclusive, vibrant.\n"
+            "TONE OF VOICE: Professional, Inspiring, Community-centric, Technical."
+        )
 
-    def generate_visual_intent(self, feature_brief):
+    def analyze_prompt(self, initial_prompt):
         """
-        Converts the feature brief into a high-level visual scene concept.
-        In production, this would make an LLM call.
+        Calls Ollama to identify missing details and generate a list of questions
+        needed to formulate a complete post/prompt.
+        Returns a list of strings (the questions).
         """
-        feature = feature_brief.get("feature", "").lower()
-        benefit = feature_brief.get("benefit", "").lower()
-        audience = feature_brief.get("audience", "").lower()
+        system_prompt = (
+            f"BUSINESS CONTEXT:\n{self.business_context}\n\n"
+            "You are an expert Event Coordinator, Social Media Planner, and Visual Prompt Engineer. "
+            "A user is giving you a brief idea of what they want to create a post about. "
+            "Identify 2 to 4 critical questions that you need to ask the user to gather "
+            "missing information. "
+            "CRITICAL RULES:\n"
+            "- If the idea relates to an event, workshop, webinar, or launch, YOU MUST explicitly ask about missing logistical details such as: Date, Time, Venue/Platform, Pricing, or Registration Link.\n"
+            "- YOU MUST ask what visual style they prefer for the image (e.g., photorealistic, 3D illustration, text-based, cartoon) if they haven't specified it.\n"
+            "- Do not ask for details the user has already provided.\n"
+            "- Do not ask for a Color Palette if they have already provided one.\n"
+            "Output ONLY a valid JSON object with a single key 'questions' containing a list of strings. "
+            "Example: {\"questions\": [\"What visual style do you want for the image (e.g. realistic photo, 3D illustration)?\", \"What is the date and pricing for the workshop?\"]}"
+        )
         
-        # Determine the contextual template focus based on inputs
-        if "dashboard" in feature or "analytics" in feature or "data" in benefit:
-            focus_type = "technical_ui"
-            subject = "futuristic analytics dashboard interface"
-            metaphor = "data flowing like glowing streams"
-            environment = "dark cyber workspace"
-            mood = "efficient and powerful"
-        elif "community" in feature or "manager" in audience or "marketing" in benefit:
-            focus_type = "marketing_cinematic"
-            subject = f"cinematic representation of {feature}"
-            metaphor = "people connecting and glowing network nodes"
-            environment = "warm inviting modern office"
-            mood = "collaborative and inspiring"
-        else:
-            focus_type = "general_concept"
-            subject = f"visual representation of {feature}"
-            metaphor = "creative abstraction and dynamic shapes"
-            environment = "clean minimal studio environment"
-            mood = "inspiring and modern"
-
-        return {
-            "intent_focus": focus_type,
-            "subject": subject,
-            "metaphor": metaphor,
-            "environment": environment,
-            "style": "",
-            "mood": mood,
-            "lighting": "",  
-            "composition": "",
-            "camera": "",
-            "color_palette": ""
+        payload = {
+            "model": self.model,
+            "prompt": f"System: {system_prompt}\n\nUser Idea: {initial_prompt}\n\nJSON Output:",
+            "stream": False,
+            "format": "json"
         }
-
-    def detect_missing_attributes(self, scene_spec):
-        """Finds missing fields that are critical for a good image prompt."""
-        missing = []
-        for attr in self.required_attributes:
-            if not scene_spec.get(attr):
-                missing.append(attr)
-        return missing
-
-    def determine_questions(self, missing_attributes):
-        """
-        Generates questions for missing attributes.
-        Returns a list of tuples: (attribute_name, question_string)
-        """
-        questions = []
-        for attr in missing_attributes:
-            if attr == "style":
-                questions.append(("style", "Do you want this in a realistic, 3D, or illustrated style?"))
-            elif attr == "color_palette":
-                questions.append(("color_palette", "Enter the color palette you want (you can list as many colors as you like, e.g., 'deep teal, neon orange, charcoal, gold')"))
-            elif attr == "lighting":
-                questions.append(("lighting", "Should the lighting be bright and airy, or dark and moody with neon accents?"))
-            elif attr == "camera":
-                questions.append(("camera", "Do you prefer a close-up macro view or a wide-angle overall view?"))
-            elif attr == "composition":
-                questions.append(("composition", "Should the main subject be dead-center, or offset to the side?"))
         
-        # Rule: Ask all missing questions
-        return questions
-
-    def auto_fill(self, scene_spec, missing_attributes, user_answers=None):
-        """
-        Fills the scene specification using User Answers, then Auto-Fill rules.
-        """
-        if user_answers is None:
-            user_answers = {}
-        
-        for attr in missing_attributes:
-            # 1. Use user answer if provided
-            if attr in user_answers and user_answers[attr].strip():
-                scene_spec[attr] = user_answers[attr]
-            # 2. Use smart auto-fill rule
-            elif attr in self.auto_fill_rules:
-                scene_spec[attr] = self.auto_fill_rules[attr]
+        try:
+            response = requests.post(self.ollama_url, json=payload, timeout=30)
+            response.raise_for_status()
+            result = response.json()
+            response_text = result.get("response", "{}").strip()
+            
+            data = json.loads(response_text)
+            questions = data.get("questions", [])
+            
+            if isinstance(questions, list) and len(questions) > 0:
+                return [str(q) for q in questions][:4]
             else:
-                scene_spec[attr] = ""  # Leave blank if no user answer and no rule
-                    
-        return scene_spec
-
-    def compile_prompt(self, scene_spec):
-        """
-        Compiles the fully specified JSON into a structural ComfyUI prompt string dynamically.
-        """
-        subject = scene_spec.get("subject", "")
-        metaphor = scene_spec.get("metaphor", "")
-        environment = scene_spec.get("environment", "")
-        style = scene_spec.get("style", "")
-        lighting = scene_spec.get("lighting", "")
-        camera = scene_spec.get("camera", "")
-        composition = scene_spec.get("composition", "")
-        color_palette = scene_spec.get("color_palette", "")
-        
-        branding = scene_spec.get("branding", {})
-        branding_colors = []
-        if branding:
-            for k, v in branding.items():
-                if v:
-                    branding_colors.append(v)
-        
-        brand_str = f"brand colors {', '.join(branding_colors)}" if branding_colors else ""
-            
-        focus = scene_spec.get("intent_focus", "general_concept")
-            
-        # Context-aware templates mapping
-        templates_map = {
-            "marketing_cinematic": [
-                f"Highly detailed {camera} shot of {subject}" if camera else f"Highly detailed {subject}",
-                f"featuring {metaphor}" if metaphor else "",
-                style,
-                lighting,
-                f"set within a {environment}" if environment else "",
-                composition,
-                f"brand integration: {brand_str}" if brand_str else "",
-                f"dominant {color_palette} tones" if color_palette else "",
-                "masterpiece, incredible detail, 8k resolution, cinematic lighting, photorealistic"
-            ],
-            "general_concept": [
-                f"{style} concept art of {subject}",
-                f"{metaphor}" if metaphor else "",
-                f"Location: {environment}" if environment else "",
-                f"Lighting: {lighting}" if lighting else "",
-                camera,
-                composition,
-                f"Colors: {color_palette}" if color_palette else "",
-                brand_str,
-                "trending on artstation, highly detailed, vivid, award winning"
-            ],
-            "technical_ui": [
-                subject,
-                metaphor,
-                environment,
-                f"{lighting} lighting" if lighting and "lighting" not in lighting.lower() else lighting,
-                style,
-                camera,
-                composition,
-                color_palette,
-                brand_str,
-                "8k, raw photo, best quality, ultra highres, crisp UI, perfect geometry"
+                raise ValueError("No questions found in JSON.")
+                
+        except Exception as e:
+            print(f"Ollama Error in analyze_prompt: {e}")
+            # Fallback if parsing fails or Ollama is down
+            return [
+                "What is the core message or benefit you want to highlight?",
+                "Who is the specific target audience for this post?",
+                "What visual style or vibe do you want for the accompanying image?"
             ]
+
+    def generate_final_output(self, initial_prompt, qa_pairs):
+        """
+        Generates the final ComfyUI prompt and Social Media Post text.
+        """
+        qa_text = "\n".join([f"Q: {q}\nA: {a}" for q, a in qa_pairs.items()])
+        
+        system_prompt = (
+            f"BUSINESS CONTEXT:\n{self.business_context}\n\n"
+            "You are an expert Social Media Manager and AI Graphic Designer. "
+            "Based on the user's initial idea and their answers to your clarifying questions, "
+            "generate three items: \n"
+            "1. 'social_post': A polished, engaging Social Media Post (LinkedIn/Twitter style) with emojis and hashtags. IT MUST ALIGN WITH THE BUSINESS TONE OF VOICE (Professional, Inspiring, Community-centric, Technical).\n"
+            "2. 'positive_prompt': An incredibly detailed, professional, and comma-separated ComfyUI positive prompt. "
+            "CRITICAL: If the user is asking for a workshop, event, or announcement, the image MUST be a professional GRAPHIC DESIGN POSTER or FLYER layout. "
+            "Use layout keywords like: 'social media poster layout, graphic design, modern typography, clean vector elements, event flyer, text space, professional business aesthetic, 2D'. "
+            "Tailor the overall theme to their chosen style, but force it into a cohesive graphic design composition. ENSURE THE MOOD ALIGNS WITH THE BRAND VISUAL AESTHETICS (modern, clean, tech-centric, inclusive, vibrant). Include high-quality modifiers (e.g., 'masterpiece', '8k resolution').\n"
+            "3. 'negative_prompt': A detailed ComfyUI negative prompt. You MUST explicitly ban the opposites of their requested style. Ban general bad qualities (e.g., 'blurry, low quality, distorted, watermark', and if it's a poster, ban '3d render, messy text').\n\n"
+            "Output MUST be ONLY a valid JSON object with these exact three keys. "
+            "Do not include any other text."
+        )
+        
+        payload = {
+            "model": self.model,
+            "prompt": f"System: {system_prompt}\n\nInitial Idea: {initial_prompt}\n\nClarifying Details:\n{qa_text}\n\nJSON Output:",
+            "stream": False,
+            "format": "json"
         }
         
-        # Select the template strictly based on the extracted intent focus
-        chosen_template = templates_map.get(focus, templates_map["technical_ui"])
-        
-        # Filter out empty strings
-        prompt_parts = [p.strip() for p in chosen_template if p and p.strip()]
-        
-        positive_prompt = ", ".join(prompt_parts)
-        negative_prompt = "blurry, low quality, distorted UI, text, watermark, rough edges, ugly, washed out"
-        
-        return positive_prompt, negative_prompt
+        try:
+            response = requests.post(self.ollama_url, json=payload, timeout=60)
+            response.raise_for_status()
+            result = response.json()
+            response_text = result.get("response", "{}").strip()
+            
+            data = json.loads(response_text)
+            
+            return {
+                "social_post": data.get("social_post", "Failed to generate post."),
+                "positive_prompt": data.get("positive_prompt", "highly detailed, masterpiece"),
+                "negative_prompt": data.get("negative_prompt", "blurry, low quality, distorted, watermark")
+            }
+        except Exception as e:
+            print(f"Ollama Error in generate_final_output: {e}")
+            return {
+                "social_post": "An error occurred while communicating with the local Ollama instance.",
+                "positive_prompt": "An error occurred.",
+                "negative_prompt": "An error occurred."
+            }
